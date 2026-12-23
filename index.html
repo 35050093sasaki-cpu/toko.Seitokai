@@ -75,7 +75,7 @@ dialog label{display:block;margin:12px 0 4px;font-size:13px;color:var(--sub)}
 const SUPABASE_URL = "https://wcwjwsmcpjyioaxcnchb.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_E8H1OI84RzFwkYGVCEvPIw_CRsW3lfE";
 const ALLOWED_EMAILS = ["45081126hara@toko.ed.jp", "35050093sasaki@toko.ed.jp","35050199miyamoto@toko.ed.jp","35060190yamada@toko.ed.jp","35060784nakashima@toko.ed.jp","35070737kinoshita@toko.ed.jp","35070734kamimoto@toko.ed.jp","35050157nakamura@toko.ed.jp","45081111nanbu@toko.ed.jp","35050096sato@toko.ed.jp","35050137tamura@toko.ed.jp","35050016ishikawa@toko.ed.jp","35050210yano@toko.ed.jp","35060061kato@toko.ed.jp","35060182yasutake@toko.ed.jp","35060014izuhara@toko.ed.jp","35060032enokizono@toko.ed.jp","35060775tanaka@toko.ed.jp","35060769takahashi@toko.ed.jp","35060818mano@toko.ed.jp","35060814mase@toko.ed.jp","35080028iwamoto@toko.ed.jp","35080119shimizu@toko.ed.jp","35080156che@toko.ed.jp","35080163demizu@toko.ed.jp","35080220hosomi@toko.ed.jp","35080017ishizaka@toko.ed.jp","35080722uriu@toko.ed.jp","35080742kawasama@toko.ed.jp","35080749kurata@toko.ed.jp","35080849wachi@toko.ed.jp","35080793nishikimi@toko.ed.jp","35080846watanabe@toko.ed.jp","35050106shimura@toko.ed.jp","35060163masuko@toko.ed.jp","35060731okamura@toko.ed.jp,""35080708igeta@toko.ed.jp","35080733okudera@toko.ed.jp","35080703asawa@toko.ed.jp","45081035kajiki@toko.ed.jp","35050092sakurai@toko.ed.jp","35050221yokoyama@toko.ed.jp","35050745sekine@toko.ed.jp","35060083kondo@toko.ed.jp","35060808futami@toko.ed.jp","35080766sonohara@toko.ed.jp","35050103shimazu@toko.ed.jp","35080821misono@toko.ed.jp","35050063kawanaka@toko.ed.jp","45081728sakae@toko.ed.jp","35060758shibuya@toko.ed.jp","35080734osada@toko.ed.jp","35080818matsuo@toko.ed.jp","35080716inafuku@toko.ed.jp"]; // 編集を許可するGmail
-const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+let supabase = null;
 let currentUser = null;
 let cloudReady = false;
 
@@ -122,22 +122,49 @@ function showLogin(message = "") {
   };
 }
 
-async function startApp(user) {
-  currentUser = user;
-  const email = (user.email || "").toLowerCase();
-  if (!ALLOWED_EMAILS.map(x => x.toLowerCase()).includes(email)) {
-    await supabase.auth.signOut(); showLogin("このアカウントは許可されていません。"); return;
+async function boot() {
+  try {
+    if (!window.supabase ||
+        typeof window.supabase.createClient !== "function") {
+      showLogin("Supabaseの読み込みに失敗しました。再読み込みしてください。");
+      return;
+    }
+
+    if (SUPABASE_URL.includes("ここに") ||
+        SUPABASE_ANON_KEY.includes("ここに")) {
+      showLogin("Supabaseの設定が完了していません。");
+      return;
+    }
+
+    supabase = window.supabase.createClient(
+      SUPABASE_URL,
+      SUPABASE_ANON_KEY
+    );
+
+    const { data, error } = await supabase.auth.getSession();
+
+    if (error) throw error;
+
+    if (data.session?.user) {
+      await startApp(data.session.user);
+    } else {
+      showLogin();
+    }
+
+    supabase.auth.onAuthStateChange(async (event, session) => {
+      if (session?.user && !cloudReady) {
+        await startApp(session.user);
+      } else if (!session) {
+        currentUser = null;
+        cloudReady = false;
+        showLogin();
+      }
+    });
+
+  } catch (error) {
+    console.error(error);
+    showLogin("起動エラー：" + error.message);
   }
-  document.getElementById("app").innerHTML = '<p class="empty">データを読み込んでいます…</p>';
-  const { data, error } = await supabase.from("seitokai_data").select("data").eq("id", 1).maybeSingle();
-  if (error) { showLogin("データ取得エラー：" + error.message); return; }
-  if (data?.data) db = data.data;
-  else {
-    const { error: insertError } = await supabase.from("seitokai_data").insert({ id: 1, data: db });
-    if (insertError) { showLogin("初期データ作成エラー：" + insertError.message); return; }
-  }
-  cloudReady = true;
-  render();
 }
 
 async function boot() {
