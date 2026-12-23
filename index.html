@@ -69,7 +69,16 @@ dialog label{display:block;margin:12px 0 4px;font-size:13px;color:var(--sub)}
 <main id="app"></main>
 <dialog id="dlg"></dialog>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+/* ===== Supabase設定：あとで自分の値に置き換える ===== */
+const SUPABASE_URL = "https://wcwjwsmcpjyioaxcnchb.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_E8H1OI84RzFwkYGVCEvPIw_CRsW3lfE";
+const ALLOWED_EMAILS = ["45081126hara@toko.ed.jp", "35050093sasaki@toko.ed.jp","35050199miyamoto@toko.ed.jp","35060190yamada@toko.ed.jp","35060784nakashima@toko.ed.jp","35070737kinoshita@toko.ed.jp","35070734kamimoto@toko.ed.jp","35050157nakamura@toko.ed.jp","45081111nanbu@toko.ed.jp","35050096sato@toko.ed.jp","35050137tamura@toko.ed.jp","35050016ishikawa@toko.ed.jp","35050210yano@toko.ed.jp","35060061kato@toko.ed.jp","35060182yasutake@toko.ed.jp","35060014izuhara@toko.ed.jp","35060032enokizono@toko.ed.jp","35060775tanaka@toko.ed.jp","35060769takahashi@toko.ed.jp","35060818mano@toko.ed.jp","35060814mase@toko.ed.jp","35080028iwamoto@toko.ed.jp","35080119shimizu@toko.ed.jp","35080156che@toko.ed.jp","35080163demizu@toko.ed.jp","35080220hosomi@toko.ed.jp","35080017ishizaka@toko.ed.jp","35080722uriu@toko.ed.jp","35080742kawasama@toko.ed.jp","35080749kurata@toko.ed.jp","35080849wachi@toko.ed.jp","35080793nishikimi@toko.ed.jp","35080846watanabe@toko.ed.jp","35050106shimura@toko.ed.jp","35060163masuko@toko.ed.jp","35060731okamura@toko.ed.jp,""35080708igeta@toko.ed.jp","35080733okudera@toko.ed.jp","35080703asawa@toko.ed.jp","45081035kajiki@toko.ed.jp","35050092sakurai@toko.ed.jp","35050221yokoyama@toko.ed.jp","35050745sekine@toko.ed.jp","35060083kondo@toko.ed.jp","35060808futami@toko.ed.jp","35080766sonohara@toko.ed.jp","35050103shimazu@toko.ed.jp","35080821misono@toko.ed.jp","35050063kawanaka@toko.ed.jp","45081728sakae@toko.ed.jp","35060758shibuya@toko.ed.jp","35080734osada@toko.ed.jp","35080818matsuo@toko.ed.jp","35080716inafuku@toko.ed.jp"]; // 編集を許可するGmail
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+let currentUser = null;
+let cloudReady = false;
+
 /* ===== データ(ブラウザの localStorage に保存。サンプルは初回のみ) ===== */
 const KEY = "seitokai-v1";
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -94,10 +103,54 @@ const SEED = {
     { id: "r1", title: "生徒会 名簿", kind: "スプレッドシート", url: "https://docs.google.com/spreadsheets/", description: "メンバーの連絡先", ownerId: "m3", updatedAt: TODAY }
   ]
 };
-let db;
-try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
-if (!db) db = JSON.parse(JSON.stringify(SEED));
-const save = () => localStorage.setItem(KEY, JSON.stringify(db));
+let db = JSON.parse(JSON.stringify(SEED));
+const save = async () => {
+  if (!currentUser || !cloudReady) return;
+  const { error } = await supabase.from("seitokai_data").upsert({ id: 1, data: db, updated_at: new Date().toISOString() });
+  if (error) { alert("クラウドへの保存に失敗しました：" + error.message); }
+};
+
+function showLogin(message = "") {
+  document.getElementById("nav").innerHTML = "";
+  document.getElementById("app").innerHTML = `<section class="card" style="max-width:460px;margin:60px auto"><h1>生徒会 全体会</h1><p class="sub">登録されたGmailアドレスでログインしてください。</p>${message ? `<p style="color:var(--err)">${h(message)}</p>` : ""}<form id="loginForm"><label>Gmailアドレス</label><input id="loginEmail" type="email" required placeholder="name@gmail.com"><button class="btn p" style="width:100%;margin-top:14px">ログイン用リンクを送信</button></form><p class="sub" id="loginMsg"></p></section>`;
+  document.getElementById("loginForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const email = document.getElementById("loginEmail").value.trim().toLowerCase();
+    if (!ALLOWED_EMAILS.map(x => x.toLowerCase()).includes(email)) { document.getElementById("loginMsg").textContent = "このGmailアドレスには編集権限がありません。"; return; }
+    const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+    document.getElementById("loginMsg").textContent = error ? error.message : "ログイン用リンクを送信しました。Gmailを確認してください。";
+  };
+}
+
+async function startApp(user) {
+  currentUser = user;
+  const email = (user.email || "").toLowerCase();
+  if (!ALLOWED_EMAILS.map(x => x.toLowerCase()).includes(email)) {
+    await supabase.auth.signOut(); showLogin("このアカウントは許可されていません。"); return;
+  }
+  document.getElementById("app").innerHTML = '<p class="empty">データを読み込んでいます…</p>';
+  const { data, error } = await supabase.from("seitokai_data").select("data").eq("id", 1).maybeSingle();
+  if (error) { showLogin("データ取得エラー：" + error.message); return; }
+  if (data?.data) db = data.data;
+  else {
+    const { error: insertError } = await supabase.from("seitokai_data").insert({ id: 1, data: db });
+    if (insertError) { showLogin("初期データ作成エラー：" + insertError.message); return; }
+  }
+  cloudReady = true;
+  render();
+}
+
+async function boot() {
+  if (SUPABASE_URL.includes("ここに") || SUPABASE_ANON_KEY.includes("ここに")) {
+    showLogin("先にHTML内のSupabase URLとanon keyを設定してください。"); return;
+  }
+  const { data: { session } } = await supabase.auth.getSession();
+  if (session?.user) await startApp(session.user); else showLogin();
+  supabase.auth.onAuthStateChange(async (_event, session) => {
+    if (session?.user && !cloudReady) await startApp(session.user);
+    else if (!session) { currentUser = null; cloudReady = false; showLogin(); }
+  });
+}
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 /* ===== 便利関数 ===== */
@@ -279,10 +332,11 @@ function render() {
   const p = (location.hash || "#/").split("/").filter(Boolean).slice(1); // "#","x","y" → ["x","y"]
   const [a, id] = [p[0] || "", p[1]];
   const base = "#/" + a;
-  document.getElementById("nav").innerHTML = NAV.map(([href, l]) => `<a href="${href}" class="${href === base ? "on" : ""}">${l}</a>`).join("");
+  document.getElementById("nav").innerHTML = NAV.map(([href, l]) => `<a href="${href}" class="${href === base ? "on" : ""}">${l}</a>`).join("") + `<span style="margin-left:auto;white-space:nowrap;padding:8px;color:var(--sub);font-size:12px">${h(currentUser?.email || "")}</span><button class="btn sm" id="logoutBtn">ログアウト</button>`;
   const app = document.getElementById("app");
   const pages = { "": pageHome, attendance: pageAttendance, tasks: () => id ? pageTask(id) : pageTasks(), meetings: () => id ? pageMeeting(id) : pageMeetings(), members: () => pageMember(id), resources: pageResources };
-  app.innerHTML = (pages[a] || pageHome)() + `<p class="note">データはこのブラウザの中だけに保存されます。</p>`;
+  app.innerHTML = (pages[a] || pageHome)() + `<p class="note">編集内容は許可されたメンバー間で共有されます。</p>`;
+  document.getElementById("logoutBtn")?.addEventListener("click", async () => { await supabase.auth.signOut(); });
   const q = document.getElementById("q");
   if (q) { q.oninput = () => { query = q.value; const pos = q.selectionStart; render(); const n = document.getElementById("q"); n.focus(); n.setSelectionRange(pos, pos); }; }
 }
@@ -312,7 +366,7 @@ document.addEventListener("change", (e) => {
   else if (e.target.id === "kf") { kindFilter = e.target.value; render(); }
   else if (e.target.id === "tStat") { byId("tasks", e.target.dataset.id).status = e.target.value; save(); render(); }
 });
-render();
+boot();
 </script>
 </body>
 </html>
